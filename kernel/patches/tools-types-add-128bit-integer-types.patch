@@ -1,0 +1,21 @@
+Backport of upstream 10a47fb67340 ("tools: linux/types.h: Add 128-bit integer
+types for arm64 UAPI structures") by Will Deacon.  kernel-headers 7.3 use __u128
+in the arm64 signal headers, which the 7.2 tools/ headers shadow without
+defining it, so resolve_btfids fails to build.  Drop when moving to 7.3.
+
+diff --git a/tools/include/linux/types.h b/tools/include/linux/types.h
+index d41f8a261..b6c473b79 100644
+--- a/tools/include/linux/types.h
++++ b/tools/include/linux/types.h
+@@ -23,6 +23,11 @@ typedef enum {
+ 	__GFP_HIGH
+ } gfp_t;
+ 
++#ifdef __SIZEOF_INT128__
++typedef __signed__ __int128 __s128 __attribute__((aligned(16)));
++typedef unsigned __int128 __u128 __attribute__((aligned(16)));
++#endif
++
+ /*
+  * We define u64 as uint64_t for every architecture
+  * so that we can print it with "%"PRIx64 without getting warnings.
