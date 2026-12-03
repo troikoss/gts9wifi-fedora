@@ -33,8 +33,19 @@ trap restore_pm_test EXIT INT TERM
 
 log "running the automatic platform suspend/resume cycle"
 echo platform > "$PM_TEST"
-echo mem > "$PM_STATE"
-log "platform cycle returned"
+# A wakeup event that arrives while the kernel syncs the filesystems aborts the
+# cycle with EBUSY.  Sync first to keep that window short, and try again.
+sync
+attempt=1
+until echo mem > "$PM_STATE"; do
+	if [ "$attempt" -ge 5 ]; then
+		log "platform cycle still refused after $attempt attempts"
+		exit 1
+	fi
+	attempt=$((attempt + 1))
+	sleep 1
+done
+log "platform cycle returned (attempt $attempt)"
 
 # The DWC3 host does not survive this board-specific platform test reliably.
 # Recreate it only when the tablet was already the USB data host.  A normal

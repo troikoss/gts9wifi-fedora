@@ -4,13 +4,16 @@ Documentation=https://github.com/agcarbajo/postmarketos-galaxy-tab-s9-ultra
 ConditionPathExists=/sys/power/pm_test
 After=local-fs.target
 Before=display-manager.service
+# Starting the secure processor raises wakeup events, which abort the suspend
+# cycle this unit runs.
+Before=gts9wifi-fingerprint-secure.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=/bin/sleep 2
 ExecStart=/usr/libexec/gts9wifi-panel-coldboot-recover
-TimeoutStartSec=30
+TimeoutStartSec=60
 
 [Install]
 WantedBy=graphical.target

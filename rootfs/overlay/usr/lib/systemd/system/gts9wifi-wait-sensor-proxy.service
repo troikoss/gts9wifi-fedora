@@ -2,7 +2,8 @@
 Description=Recover Qualcomm SSC and start the desktop sensor proxy
 After=gts9wifi-panel-coldboot-recover.service
 After=hexagonrpcd-adsp-sensorspd.service
-Before=display-manager.service
+# Not ordered before the display manager: this takes 40 s, and two minutes when
+# the sensors do not answer.  GNOME claims them whenever the proxy appears.
 ConditionPathExists=/usr/bin/ssccli
 
 [Service]
