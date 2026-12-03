@@ -47,7 +47,7 @@ rootfs_tar="${1:?usage: mk-internal-storage.sh <rootfs.tar.gz> (tablet must be i
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_dir="$(dirname "$script_dir")"
 assets="$repo_dir/local-assets"
-kver="${GTS9_KERNEL_VERSION:-7.2}"
+kver="${GTS9_KERNEL_VERSION:-7.2.0-gts9wifi}"
 user="${GTS9_USER:-fedora}"
 
 # Must match boot/cmdline.txt (root=UUID=...) and the fstab written by
@@ -158,7 +158,7 @@ fi
 # Root-only fstab: the tarball one mounts /boot by the SD ext2 UUID, and
 # no such partition exists here (90 s device timeout, then emergency mode).
 printf "UUID='"$root_uuid"' /     ext4 defaults 0 0\n" > /rmnt/etc/fstab
-if [ ! -d /rmnt/usr/lib/modules/'"$kver"'-gts9wifi ] && [ ! -d /rmnt/usr/lib/modules/'"$kver"' ]; then
+if [ ! -d /rmnt/usr/lib/modules/'"$kver"' ]; then
     echo "WARN: no kernel modules in the installed root - it will not boot." >&2
     echo "      Use the release tarball, or local-assets/modules/'"$kver"' before rerunning." >&2
 fi

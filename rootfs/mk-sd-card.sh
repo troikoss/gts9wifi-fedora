@@ -83,7 +83,7 @@ mount "$rp" "$m_root"
 tar xzf "$rootfs_tar" -C "$m_root"
 
 echo ">>> injecting local assets (CI rootfs ships without them)"
-kver="${GTS9_KERNEL_VERSION:-7.2}"
+kver="${GTS9_KERNEL_VERSION:-7.2.0-gts9wifi}"
 if [ -f "$assets/firmware.tar.gz" ]; then
     tar xzf "$assets/firmware.tar.gz" -C "$m_root"
 else

@@ -29,10 +29,6 @@ display_path=/org/gnome/Mutter/DisplayConfig
 # keeps it in step with the display afterwards.  It does nothing unless double
 # tap to wake is on, or if this kernel does not have the attribute yet.
 gesture=/sys/bus/i2c/devices/10-0049/wake_gesture
-gesture_arm() {
-	[ -w "$gesture" ] && printf '%s' "$1" >"$gesture"
-	true
-}
 
 display_power() {
 	busctl --user get-property "$display_config" "$display_path" \
@@ -45,11 +41,7 @@ display_power() {
 # again, or the tablet could not be woken with the power button.
 case "$(display_power)" in
 *i\ [123])
-	gesture_arm 0
-	busctl --user set-property "$display_config" "$display_path" \
-		"$display_config" PowerSaveMode i 0 2>/dev/null || true
-	"$lowpower" off 2>/dev/null || true
-	exit 0
+	exec /usr/libexec/gts9wifi-power-key-wake
 	;;
 esac
 
@@ -67,7 +59,9 @@ case "$(display_power)" in
 	;;
 esac
 
-gesture_arm 1
+if [ -w "$gesture" ]; then
+	printf '%s' 1 >"$gesture"
+fi
 "$lowpower" on 2>/dev/null || true
 
 exit 0

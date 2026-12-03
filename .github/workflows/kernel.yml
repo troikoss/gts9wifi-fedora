@@ -5,7 +5,7 @@ on:
     inputs:
       firmware_url:
         description: "Device firmware payload (GPU/ADSP blobs for the initramfs)"
-        default: "https://github.com/nacht20-de/gts9wifi-fedora/releases/download/kernel-7.2.0-rc3-gts9wifi-2/firmware-samsung-gts9wifi-v2.tar.gz"
+        default: "https://github.com/Lymeeee/galaxy-tab-s9-fedora-extended/releases/download/kernel-7.2.0-merge-1/firmware-samsung-gts9wifi-v2.tar.gz"
         type: string
       firmware_sha256:
         description: "sha256 of the firmware payload"
@@ -55,15 +55,11 @@ jobs:
                   cpio lz4 iproute >/dev/null
 
               # --- kernel ---
-              mkdir -p /tmp/kcache
-              if [ ! -f /tmp/kcache/linux-7.2.tar.gz ]; then
-                curl -sfL https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.tar.gz \
-                  -o /tmp/kcache/linux-7.2.tar.gz
-              fi
-              tar xf /tmp/kcache/linux-7.2.tar.gz
+              curl -sfL https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.tar.gz \
+                -o /tmp/linux-7.2.tar.gz
+              tar xf /tmp/linux-7.2.tar.gz
               cd linux-7.2
               bash /work/kernel/prepare.sh .
-              echo "-gts9wifi" > localversion-gts9wifi
               cd ..
               mv linux-7.2 linux-prepared
               tar czf linux-prepared.tar.gz linux-prepared
@@ -89,7 +85,7 @@ jobs:
               # --- boot bundle ---
               bash /work/boot/build-bundle.sh \
                 --vmlinuz /boot/vmlinuz-"$KVER" \
-                --dtb "/boot/dtbs-7.2.0-gts9wifi/qcom/sm8550-samsung-gts9wifi.dtb" \
+                --dtb /boot/dtbs-"$KVER"/qcom/sm8550-samsung-gts9wifi.dtb \
                 --initramfs /tmp/initramfs.img \
                 --cmdline /work/boot/cmdline.txt \
                 --bootconfig /work/boot/bootconfig.txt \

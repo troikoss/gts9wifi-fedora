@@ -22,7 +22,7 @@
 set -euo pipefail
 
 fedora_release="${FEDORA_RELEASE:-44}"
-kver="${GTS9_KERNEL_VERSION:-7.2}"
+kver="${GTS9_KERNEL_VERSION:-7.2.0-gts9wifi}"
 build_user="${GTS9_USER:-fedora}"
 # gnome = Fedora Workstation environment + gdm (the release image);
 # core = headless @core only (smaller bring-up/debug image).
@@ -219,31 +219,21 @@ else
     missing_assets+=("firmware.tar.gz (Wi-Fi/BT/ADSP/audio blobs: run rootfs/fetch-local-assets.sh)")
 fi
 if [ -d "$assets/firmware-overrides" ]; then
-    echo ">>> Applying firmware overrides (BT NVM/rampatch + IOE Wi-Fi set + CS35L45 speaker protection)"
+    echo ">>> Applying firmware overrides (BT NVM/rampatch)"
     # Replaces the linux-firmware BT blobs with Samsung's device-tuned ones
     # (hpnv21g.bin + hpbtfw21.tlv): without them BT traffic lags under
-    # 2.4GHz Wi-Fi activity (docs/Known-Issues.md, issue 3).  May also carry
-    # the WCN6855 IOE 04866.5 amss/m3 that mainline runs best on, plus the
-    # board-2.bin with the LE_X13S payload that restores 5 GHz RX
-    # (2.4/5 GHz fixes: docs/Known-Issues.md issue 7, docs/Hardware-Notes.md), and the
-    # Cirrus CS35L45 speaker-protection firmware (cirrus/) that lets the DSP
-    # limiter bound cone excursion, which is what allows the per-amp volume
-    # above the old -19 dB cap (#17).
+    # 2.4GHz Wi-Fi activity (docs/Known-Issues.md, issue 3).
     # Applied last so it wins over both the dnf linux-firmware package and
     # the firmware payload.
     cp -a "$assets/firmware-overrides/." "$rootfs/"
 else
-    echo "    (no firmware-overrides/ in local-assets: staging the public set below)" >&2
+    echo "    (no firmware-overrides/ in local-assets: BT keeps the linux-firmware blobs)" >&2
 fi
 
 echo ">>> Staging the device-independent firmware overrides"
-# CI cannot run rootfs/fetch-local-assets.sh (it needs a running tablet), and
-# while that was the only place the non-repo firmware was staged, every CI
-# image silently shipped linux-firmware's generic blobs and lost the CS35L45
-# speaker protection (#17), the iris VPU firmware (#16) and the validated
-# WCN6855 Wi-Fi set with the 5 GHz RX BDF (#7).  The script stages all three
-# from pinned public sources (or relocates them out of the firmware payload)
-# and is a no-op over a tree fetch-local-assets.sh already populated.
+# The CS35L45 speaker protection (#17), the iris VPU firmware (#16) and the
+# WCN6855 Wi-Fi set with the 5 GHz RX BDF (#7), from pinned public sources or
+# relocated out of the firmware payload.
 #
 # It fails the build when a piece cannot be staged, because each one is a
 # silent-regression fix and the UCM sets the per-amp volume to 428 assuming the
@@ -274,7 +264,6 @@ if [ -n "$kernel_rpm" ]; then
     # the boot bundle, so Wi-Fi/BT load on first boot without any pairing
     # step (see the README rule about bundle/RPM pairing).
     dnf -y --installroot="$rootfs" --use-host-config --setopt=tsflags=nodocs install "$kernel_rpm"
-    depmod -b "$rootfs" -a "${kver}-gts9wifi" 2>/dev/null || true
 fi
 
 echo ">>> Base system configuration"
@@ -421,18 +410,19 @@ for unit in \
     gts9wifi-panel-coldboot-recover \
     gts9wifi-grow-rootfs \
     gts9wifi-usb-net gts9wifi-wifi-recover gts9wifi-sensor-registry-perms \
-    gts9wifi-x11-dir-fix.path gts9wifi-chronyd \
+    gts9wifi-x11-dir-fix.path gts9wifi-chronyd gts9wifi-device-control \
     mnt-vendor-persist.mount vendor-dsp.mount vendor-firmware_mnt.mount
 do
     systemctl --root="$rootfs" enable "$unit" >/dev/null 2>&1 \
         || echo "    WARN: unit not found (check name after hexagonrpcd patch): $unit"
 done
-# Deliberately NOT enabled, matching hard-won pmOS experience:
-# - hexagonrpcd-adsp-sensorspd: pulls in gts9wifi-adsp-boot via the hexagonfs
-#   drop-in's Requires=; the ADSP start can hang or reset the SoC, and doing
-#   it while panel-coldboot-recover runs its pm_test suspend froze the board
-#   completely.  Start it manually and watch.
-# - gts9wifi-adsp-boot.service: same, ships disabled in the pmOS port.
+# gts9wifi-adsp-boot must stay ordered after panel-coldboot-recover (its
+# 10-ordering.conf drop-in): starting the ADSP during that unit's pm_test
+# suspend froze the board completely.
+#
+# Deliberately NOT enabled:
+# - hexagonrpcd-adsp-sensorspd: gts9wifi-wait-sensor-proxy starts it, once the
+#   ADSP is up.
 # - gts9wifi-bt-revive.service: started by hand when the WCN sequencer
 #   takes hci0 down.
 # The preset in overlay/usr/lib/systemd/system-preset/85-gts9wifi.preset

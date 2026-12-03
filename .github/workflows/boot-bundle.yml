@@ -4,18 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       kernel_rpm_url:
-        description: "Kernel RPM URL (defaults to the pinned release)"
-        # Pinned to the kernel-7.2.0-gts9wifi-1 release; re-pin together
-        # with the kernel whenever a new kernel build is published.
-        default: "https://github.com/nacht20-de/gts9wifi-fedora/releases/download/kernel-7.2.0-gts9wifi-1/linux-gts9wifi-7.2.0-0.1.fc44.aarch64.rpm"
+        description: "Kernel RPM URL"
+        required: true
         type: string
       kernel_sha256:
         description: "sha256 of the RPM"
-        default: "fad7972cb7c187a271fd33ce6f0767174326493aa8fe2a85ba6f7f6b8b766d4d"
+        required: true
         type: string
       firmware_url:
         description: "Device firmware payload (GPU/ADSP blobs for the initramfs)"
-        default: "https://github.com/nacht20-de/gts9wifi-fedora/releases/download/kernel-7.2.0-rc3-gts9wifi-2/firmware-samsung-gts9wifi-v2.tar.gz"
+        default: "https://github.com/Lymeeee/galaxy-tab-s9-fedora-extended/releases/download/kernel-7.2.0-merge-1/firmware-samsung-gts9wifi-v2.tar.gz"
         type: string
       firmware_sha256:
         description: "sha256 of the firmware payload"
@@ -69,7 +67,7 @@ jobs:
               echo "$KERNEL_SHA256  /tmp/kernel.rpm" | sha256sum -c -
               dnf -y install /tmp/kernel.rpm
               depmod -a "$KVER"
-              ls /boot/vmlinuz-"$KVER" /boot/dtbs-7.2.0-gts9wifi/qcom/sm8550-samsung-gts9wifi.dtb
+              ls /boot/vmlinuz-"$KVER" /boot/dtbs-"$KVER"/qcom/sm8550-samsung-gts9wifi.dtb
 
               # --- device firmware: the initramfs needs it ---
               # The Adreno driver is built-in and probes during the initramfs,
@@ -90,7 +88,7 @@ jobs:
               mkdir -p out-bundle out-twrp
               bash /work/boot/build-bundle.sh \
                 --vmlinuz /boot/vmlinuz-"$KVER" \
-                --dtb "/boot/dtbs-7.2.0-gts9wifi/qcom/sm8550-samsung-gts9wifi.dtb" \
+                --dtb /boot/dtbs-"$KVER"/qcom/sm8550-samsung-gts9wifi.dtb \
                 --initramfs /tmp/initramfs.img \
                 --cmdline /work/boot/cmdline.txt \
                 --bootconfig /work/boot/bootconfig.txt \
@@ -111,6 +109,8 @@ jobs:
           gh release view "$REL" >/dev/null 2>&1 || \
             gh release create "$REL" --title "$REL" \
               --notes "Built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # Same asset name as the kernel workflow publishes.
+          mv out-bundle/SHA256SUMS out-bundle/BUNDLE-SHA256SUMS
           gh release upload "$REL" --clobber \
-            out-bundle/*.img out-bundle/SHA256SUMS out-bundle/BUILD-METADATA.txt \
+            out-bundle/*.img out-bundle/BUNDLE-SHA256SUMS out-bundle/BUILD-METADATA.txt \
             out-twrp/*.zip

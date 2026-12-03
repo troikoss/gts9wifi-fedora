@@ -5,7 +5,7 @@ on:
     inputs:
       kernel_release:
         description: "Kernel release tag to take the RPM, boot bundle and TWRP zip from"
-        default: "kernel-7.2.0-gts9wifi-1"
+        required: true
         type: string
       rootfs_release:
         description: "Rootfs release tag to take the tarball and manifest from"
@@ -48,17 +48,18 @@ jobs:
           gh release -R "$GITHUB_REPOSITORY" download "$KREL" --dir k --clobber
           gh release -R "$GITHUB_REPOSITORY" download "$RREL" --dir r --clobber
 
-          # The kernel's bundle checksums and the rootfs's tarball checksums
-          # are both named SHA256SUMS; the combined release keeps both, so
-          # rename the kernel side on the way in.
-          mv k/SHA256SUMS k/BUNDLE-SHA256SUMS
+          # Older kernel releases name the bundle checksums SHA256SUMS, like the
+          # rootfs's; the combined release keeps both, so rename the kernel side.
+          if [ -f k/SHA256SUMS ]; then
+            mv k/SHA256SUMS k/BUNDLE-SHA256SUMS
+          fi
 
           # A combined release must be a matched pair: the RPM shipped next to
           # the tarball has to be the one the rootfs image was built with.
           # build-rootfs.sh records the installed kernel RPM in the manifest.
           rpm_name=$(basename "$(echo k/linux-gts9wifi-*.rpm)")
-          rpm_version=$(echo "$rpm_name" | sed -E 's/^linux-gts9wifi-([0-9][^-]*)-.*$/\1/')
-          grep -q "linux-gts9wifi-$rpm_version" r/rootfs-manifest.txt || {
+          # Match the whole name: builds of one version differ only in release.
+          grep -qxF "${rpm_name%.rpm}" r/rootfs-manifest.txt || {
             echo "REFUSING: $rpm_name does not match the kernel in $RREL's manifest." >&2
             exit 1
           }
