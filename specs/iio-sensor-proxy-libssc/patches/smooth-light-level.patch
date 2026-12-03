@@ -7,14 +7,18 @@ average moves by more than 20 % and 1.5 lux.
 
 Reporting only that first step would not be enough: gnome-settings-daemon runs
 its own low-pass filter, but only advances it when an update arrives, so the
-backlight would stop part way to the new level.  After a change, keep reporting
+backlight would stop part way to the new level.  After a change, keep following
 the average for 8 seconds, then hold again.
 
+That filter also moves the backlight once per update, and jumps to the first
+update after a long hold.  So while following, glide towards the average in
+110 ms steps, and start from the held level.
+
 diff --git a/src/drv-ssc-light.c b/src/drv-ssc-light.c
-index 27c819f..bf5898b 100644
+index 27c819f..e29ff39 100644
 --- a/src/drv-ssc-light.c
 +++ b/src/drv-ssc-light.c
-@@ -18,11 +18,70 @@
+@@ -18,11 +18,97 @@
  #include <libssc-sensor.h>
  #include <libssc-sensor-light.h>
  
@@ -26,79 +30,140 @@ index 27c819f..bf5898b 100644
 +/* How long to keep reporting after a change, so that clients which smooth
 + * the level themselves on every update reach the final value */
 +#define LIGHT_SETTLE_USEC	(8 * G_USEC_PER_SEC)
++/* While following a change, report more often than the sensor samples.
++ * gnome-settings-daemon drops updates less than 100 ms apart. */
++#define LIGHT_GLIDE_INTERVAL_MS	110
++#define LIGHT_GLIDE_USEC	(G_USEC_PER_SEC / 2)
 +
 +typedef struct LightFilter {
 +	gboolean primed;
++	gboolean following;
 +	gdouble average;
 +	gdouble reference;	/* level the next change is measured against */
 +	gdouble reported;
-+	gint64 last_time;
++	gint64 last_sample;
++	gint64 last_glide;
 +	gint64 settle_until;
 +} LightFilter;
 +
  typedef struct DrvData {
  	SSCSensorLight *sensor;
  	gulong measurement_id;
++	guint glide_id;
 +	LightFilter filter;
  } DrvData;
  
++static gdouble
++smooth (gdouble from, gdouble to, gint64 elapsed, gint64 time_constant)
++{
++	return from + (to - from) * elapsed / (gdouble) (elapsed + time_constant);
++}
++
 +/*
 + * The sensor streams whole lux values, so in dim light its noise alone is a
 + * 50 % change.  Hold the level until the average really moves, then follow
 + * the average until it has settled again.
 + */
-+static gdouble
-+light_filter_update (LightFilter *filter, gdouble level, gint64 now)
++static void
++light_filter_sample (LightFilter *filter, gdouble level, gint64 now)
 +{
-+	gint64 elapsed;
-+
 +	if (!filter->primed) {
 +		filter->primed = TRUE;
++		filter->following = FALSE;
 +		filter->average = filter->reference = filter->reported = level;
-+		filter->last_time = now;
-+		filter->settle_until = now;
-+		return level;
++		filter->last_sample = now;
++		return;
 +	}
 +
-+	elapsed = now - filter->last_time;
-+	filter->last_time = now;
-+	filter->average += (level - filter->average) *
-+		elapsed / (gdouble) (elapsed + LIGHT_AVERAGE_USEC);
++	filter->average = smooth (filter->average, level,
++				  now - filter->last_sample, LIGHT_AVERAGE_USEC);
++	filter->last_sample = now;
 +
-+	if (ABS (filter->average - filter->reference) >
-+	    MAX (filter->reference * LIGHT_THRESHOLD_RATIO, LIGHT_THRESHOLD_LUX)) {
-+		filter->reference = filter->average;
-+		filter->settle_until = now + LIGHT_SETTLE_USEC;
++	if (ABS (filter->average - filter->reference) <=
++	    MAX (filter->reference * LIGHT_THRESHOLD_RATIO, LIGHT_THRESHOLD_LUX))
++		return;
++
++	filter->reference = filter->average;
++	filter->settle_until = now + LIGHT_SETTLE_USEC;
++
++	if (!filter->following) {
++		filter->following = TRUE;
++		filter->last_glide = now;
++		/* Clients weigh an update by the time since the previous one and
++		 * would jump to the first one after a long hold.  Make that one
++		 * the held level, changed just enough to be sent. */
++		filter->reported += 0.001;
 +	}
++}
 +
-+	if (now < filter->settle_until) {
-+		filter->reported = filter->average;
-+	} else if (filter->settle_until != 0) {
-+		/* Settled: measure the next change from where we stopped */
++/* Returns FALSE once the level has settled */
++static gboolean
++light_filter_glide (LightFilter *filter, gint64 now)
++{
++	filter->reported = smooth (filter->reported, filter->average,
++				   now - filter->last_glide, LIGHT_GLIDE_USEC);
++	filter->last_glide = now;
++
++	if (now >= filter->settle_until) {
++		/* Measure the next change from where we stopped */
 +		filter->reference = filter->reported;
-+		filter->settle_until = 0;
++		filter->following = FALSE;
 +	}
 +
-+	return filter->reported;
++	return filter->following;
 +}
 +
  static gboolean
  ssc_light_discover (GUdevDevice *device)
  {
-@@ -48,9 +107,11 @@ static void
- measurement_cb (SSCSensorLight *sensor, gfloat intensity, gpointer user_data)
+@@ -45,16 +131,43 @@ ssc_light_discover (GUdevDevice *device)
+ }
+ 
+ static void
+-measurement_cb (SSCSensorLight *sensor, gfloat intensity, gpointer user_data)
++report_level (SensorDevice *sensor_device)
  {
- 	SensorDevice *sensor_device = user_data;
+-	SensorDevice *sensor_device = user_data;
 +	DrvData *drv_data = (DrvData *) sensor_device->priv;
  	LightReadings readings;
  
 -	readings.level = intensity;
-+	readings.level = light_filter_update (&drv_data->filter, intensity,
-+					      g_get_monotonic_time ());
++	readings.level = drv_data->filter.reported;
  	readings.uses_lux = TRUE;
  	sensor_device->callback_func (sensor_device, (gpointer) &readings, sensor_device->user_data);
  }
-@@ -85,6 +146,8 @@ ssc_light_set_polling (SensorDevice *sensor_device, gboolean state)
+ 
++static gboolean
++glide_cb (gpointer user_data)
++{
++	SensorDevice *sensor_device = user_data;
++	DrvData *drv_data = (DrvData *) sensor_device->priv;
++	gboolean following;
++
++	following = light_filter_glide (&drv_data->filter, g_get_monotonic_time ());
++	if (!following)
++		drv_data->glide_id = 0;
++	report_level (sensor_device);
++
++	return following ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
++}
++
++static void
++measurement_cb (SSCSensorLight *sensor, gfloat intensity, gpointer user_data)
++{
++	SensorDevice *sensor_device = user_data;
++	DrvData *drv_data = (DrvData *) sensor_device->priv;
++
++	light_filter_sample (&drv_data->filter, intensity, g_get_monotonic_time ());
++	if (drv_data->filter.following && drv_data->glide_id == 0)
++		drv_data->glide_id = g_timeout_add (LIGHT_GLIDE_INTERVAL_MS, glide_cb, sensor_device);
++	report_level (sensor_device);
++}
++
+ static SensorDevice *
+ ssc_light_open (GUdevDevice *device)
+ {
+@@ -85,6 +198,8 @@ ssc_light_set_polling (SensorDevice *sensor_device, gboolean state)
  	if (state) {
  		if (drv_data->measurement_id)
  			return;
@@ -107,3 +172,12 @@ index 27c819f..bf5898b 100644
  		/* Start listening for measurements */
  		drv_data->measurement_id = g_signal_connect (drv_data->sensor,
  					                     "measurement",
+@@ -97,6 +212,8 @@ ssc_light_set_polling (SensorDevice *sensor_device, gboolean state)
+ 		if (!drv_data->measurement_id)
+ 			return;
+ 
++		g_clear_handle_id (&drv_data->glide_id, g_source_remove);
++
+ 		/* Stop listening for measurements */
+ 		g_clear_signal_handler (&drv_data->measurement_id, drv_data->sensor);
+ 
