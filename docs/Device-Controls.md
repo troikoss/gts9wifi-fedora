@@ -1,13 +1,15 @@
 # Device controls
 
-Two tablet settings live in the kernel and are exposed by a small helper,
-`/usr/libexec/gts9wifi-device-control`. The GNOME extension's settings page is built from
-that helper's table, so the GUI and a terminal drive exactly the same switches.
+This port's tablet settings live behind one small helper,
+`/usr/libexec/gts9wifi-device-control` (most of them in the kernel, where the drivers
+keep them). The GNOME extension's settings page is built from that helper's table, so the
+GUI and a terminal drive exactly the same switches.
 
 | Control | Group | What it does | Default |
 |---|---|---|---|
 | Double tap to wake | Touchscreen | Wake the tablet from suspend by double tapping the screen | On |
 | Fast charging | Power | Charges the battery faster by drawing more power from your charger. A 5 A USB-C cable is recommended | Off |
+| Sleep instead of suspend | Power | The power button turns the screen off and locks the tablet but leaves it running, so Wi-Fi and downloads carry on. Off suspends the tablet, which is stock but drops it off the network until you wake it | Off |
 
 ## From GNOME
 
@@ -27,6 +29,7 @@ gts9wifi-device-control list                 # every control, its label and its 
 gts9wifi-device-control get fast-charge
 gts9wifi-device-control set fast-charge 1    # on
 gts9wifi-device-control set fast-charge 0    # off
+gts9wifi-device-control set power-button 1   # power button sleeps instead of suspending
 gts9wifi-device-control apply                # re-apply every saved value
 ```
 
@@ -56,6 +59,74 @@ echo 0 | sudo tee /sys/bus/i2c/devices/6-0049/fast_charge           # off
 
 These are lost at the next boot unless the value is also saved under
 `/var/lib/gts9wifi/` — which is what `gts9wifi-device-control set` does.
+
+The power button has no kernel file of its own: it is what GNOME does with a key press, so
+that switch changes GNOME's settings instead. See below.
+
+## Power button: suspend or sleep
+
+Out of the box the power button suspends the tablet, which is what GNOME does. This port has
+no wake-on-Wi-Fi, so a suspended tablet is **off the network**: ssh, downloads and anything
+else remote stop until somebody presses the button again. **Sleep instead of suspend** keeps
+the system running instead:
+
+| | Suspend (off, default) | Sleep (on) |
+|---|---|---|
+| Power button | suspends the tablet | locks the session and turns the screen off |
+| Screen | off | off |
+| Wi-Fi, ssh, downloads | dropped until woken | carry on, with the link in power save |
+| Sitting idle afterwards | suspends after the timeout in Settings (5 minutes on this port) | never suspends |
+
+Sleeping is a lock rather than a suspend: the session is locked and the screen is turned off,
+while the system keeps running. Locking is what blanks the screen — gnome-settings-daemon
+blanks the displays as soon as the screen shield comes up — and at the lock screen, where the
+shield is already up and nothing changes, the displays are blanked directly instead. Any
+input brings the screen back, still locked, so unlocking is the usual password or fingerprint
+prompt.
+
+The power key does both jobs, and which action it runs follows the display: while the screen
+is on it sleeps the tablet, including at the lock screen, and while the screen is off it wakes
+it. That split lives in `/usr/libexec/gts9wifi-power-key-watch`, one of the user services this
+switch turns on. It is needed because one action cannot do both: by the time an action runs the
+display may already be back, and sleeping it again would leave the tablet impossible to wake
+with the power button.
+
+One note on waking a sleeping tablet: while the display is off the touchscreen is put into
+its double-tap gesture mode, so a double tap brings the screen back. That needs help, because
+the desktop ignores both an ordinary touch and the `KEY_WAKEUP` the driver reports for the
+gesture — key events from a touchscreen device are dropped before they reach anything that
+could act on them. `/usr/libexec/gts9wifi-wake-gesture`, the second user service this switch
+turns on, reads the gesture straight from the touchscreen's event node and runs the same wake
+action the power button does. The power button wakes it as well.
+
+Because "keeps running" has to include staying awake on its own, this switch also sets the
+idle suspend timeout to *never* while it is on. Your own timeout is saved and put back when
+you switch off again.
+
+Sleeping also means the largest thing still awake is the wireless link, so while the screen is
+off the Wi-Fi driver goes into power save: it dozes between the access point's beacons and
+wakes for what the access point has buffered for it. On this tablet that is worth about
+**310 mW, a third of what sleep mode draws** — measured with the display off and interleaved,
+1116 mW against 806 mW — for a gateway ping of 15 ms instead of 5 ms. Your own setting is
+saved and put back as soon as the display comes back, and switching this switch off puts it
+back too, so it only ever applies while the tablet is asleep. `/usr/libexec/gts9wifi-power-key-watch`
+re-applies it every time round rather than only on a change, because the driver forgets it
+when the link reconnects.
+
+Measured and deliberately left alone, so that nobody has to try them again: Bluetooth (nothing
+connected and not discoverable; powering the controller off changed nothing measurable),
+capping the CPU below its idle frequency (24 mW), PCIe ASPM (already enabled on the Wi-Fi
+link), the watcher's two-second poll (below the noise) and the touch controller's idle
+interrupts (the same whether its gesture is on or off). Two things stay on purpose: the USB
+PHY is held on because it is this port's recovery path, and the ADSP cannot be stopped and
+restarted safely. A suspended tablet still draws far less than a sleeping one — a sleeping
+tablet is paying for the network it is keeping.
+
+One limit: the setting is a per-user GNOME setting, so it governs the power key inside a
+session. At the login screen no user session owns that key, so logind's own action applies
+there; the helper writes the saved choice to
+`/etc/systemd/logind.conf.d/10-gts9wifi-power-key.conf` at boot, where `ignore` means sleep
+and `suspend` means stock.
 
 ## Fast charging in detail
 
