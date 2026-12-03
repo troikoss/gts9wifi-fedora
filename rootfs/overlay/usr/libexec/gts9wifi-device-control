@@ -25,10 +25,8 @@
 # privileges: the udev rule opens the touchscreen attribute to group video, and
 # the state directory is handed to that same group, so the session user can run
 # this directly.  The state directory is created here rather than by a
-# tmpfiles.d entry on purpose: this port's root filesystem is owned by the
-# build user, and systemd-tmpfiles refuses to touch any path under it
-# ("Detected unsafe path transition"), so a tmpfiles entry would silently do
-# nothing.
+# tmpfiles.d entry on purpose: images built before the ownership fix
+# (docs/Known-Issues.md, issue 18) ignore every tmpfiles entry.
 set -u
 
 state_dir=/var/lib/gts9wifi
@@ -229,9 +227,6 @@ power_button_sleep_on() {
 	gsettings set "$power_schema" sleep-inactive-ac-timeout 0 2>/dev/null || true
 	gsettings set "$power_schema" sleep-inactive-battery-timeout 0 2>/dev/null || true
 
-	gsettings set "$power_key_schema" name 'Sleep' 2>/dev/null || true
-	gsettings set "$power_key_schema" command "$power_key_command" 2>/dev/null || true
-	gsettings set "$power_key_schema" binding 'XF86PowerOff' 2>/dev/null || true
 	power_key_apply "$power_key_command"
 	power_key_watch start
 }

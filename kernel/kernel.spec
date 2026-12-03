@@ -59,6 +59,10 @@ rm -f %{buildroot}/usr/lib/modules/*/build %{buildroot}/usr/lib/modules/*/source
 /usr/lib/modules/*
 
 %changelog
+* Thu Dec 03 2026 troikoss <127337071+troikoss@users.noreply.github.com> - 7.2.0-0.2
+- Fix Adreno 740 GMU/HFI timeouts across runtime suspend (msm-a6xx patches).
+- Merge the fingerprint, kdump/ramoops and power-button sleep work.
+
 * Sun Sep 20 2026 nacht20-de <318505313+nacht20-de@users.noreply.github.com> - 7.2.0-0.1
 - Rebase onto the 7.2 stable release.  The 7.2.6 kernel loses the WCN6855
   MHI power-up deterministically (BHI load fails) with no delta in the port

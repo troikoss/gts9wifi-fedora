@@ -3,18 +3,14 @@
 #
 #   rootfs/stage-public-firmware.sh <rootfs-dir>
 #
-# Why this exists: rootfs/fetch-local-assets.sh needs a running tablet, so CI
-# can never run it.  Because of that, every image built there shipped
-# linux-firmware's generic blobs and silently lost three fixes the port is
+# linux-firmware's generic blobs silently lose three fixes the port is
 # documented as having -- the CS35L45 speaker protection (issue 17), the iris
 # VPU firmware (issue 16) and the validated WCN6855 Wi-Fi set with the 5 GHz RX
 # BDF (issue 7).  Everything staged here is either relocated out of the
 # firmware payload or downloaded from a pinned public URL and checksum-verified,
 # so it needs no device and no local-assets/.
 #
-# It is idempotent and a no-op over a tree that is already correct, so a local
-# build that ran fetch-local-assets.sh keeps the device-fetched files (same
-# checksums) and skips every download.
+# It is idempotent and a no-op over a tree that is already correct.
 #
 # Env:
 #   GTS9_SKIP_PUBLIC_FIRMWARE=1  report what is missing instead of downloading

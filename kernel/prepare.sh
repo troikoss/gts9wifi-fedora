@@ -27,15 +27,6 @@ if ! grep -q 'sm8550-samsung-gts9wifi.dtb' arch/arm64/boot/dts/qcom/Makefile; th
 fi
 
 # Out-of-tree drivers: drop in the source and register in Kconfig/Makefile.
-register_driver() {
-    local src="$1" dest="$2" kcfg="$3" cfgblock="$4" objline="$5"
-    cp "$here/files/$src" "$dest/"
-    if ! grep -q "${cfgblock%% *}" "$kcfg"; then
-        printf '\n%s\n' "$cfgblock" >> "$kcfg"
-    fi
-    grep -q "$(basename "${objline%% *}")" "$(dirname "$kcfg")/Makefile" || \
-        echo "$objline" >> "$(dirname "$kcfg")/Makefile"
-}
 
 # ANA38407 DSI panel.
 cp "$here/files/panel-samsung-ana38407.c" drivers/gpu/drm/panel/

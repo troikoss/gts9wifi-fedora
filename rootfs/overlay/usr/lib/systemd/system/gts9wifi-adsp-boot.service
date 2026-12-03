@@ -9,6 +9,7 @@ ExecStart=/bin/sh -c "grep -q running /sys/class/remoteproc/remoteproc0/state ||
 TimeoutStartSec=45
 RemainAfterExit=yes
 
-# Not enabled by default: the ADSP start can hang or reset the SoC.
+# The ADSP start can hang or reset the SoC if it overlaps the panel recovery;
+# the 10-ordering.conf drop-in keeps them apart.
 [Install]
 WantedBy=multi-user.target
