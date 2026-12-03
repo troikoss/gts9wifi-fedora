@@ -96,6 +96,8 @@ jobs:
               python3 /work/tools/make-twrp-zip.py out-bundle \
                 out-twrp/gts9wifi-fedora-"$KVER".zip --project /work
             '
+          # The container writes these as root; the publish step renames a file.
+          sudo chown -R "$(id -u):$(id -g)" out-bundle out-twrp
 
       # Same model as the rootfs workflow: publish straight from the runner to
       # the named release instead of uploading Actions artifacts.  The release
