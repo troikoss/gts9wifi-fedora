@@ -1,6 +1,7 @@
 # gts9wifi Fedora port kit
 
-> **Internal development notes.** This is the extraction inventory behind
+> **Internal development notes.** A snapshot from 2026-08-29, not kept up to
+> date: several things it lists as missing have since been fixed. This is the extraction inventory behind
 > the port, kept for porting and debugging — it is not end-user
 > documentation. For installing, see [INSTALL.md](../INSTALL.md); for the
 > overview and hardware status, the [README](../README.md).

@@ -19,7 +19,7 @@ Open the Extensions app, find **gnome-gts9wifi** and press its settings button, 
 gnome-extensions prefs gnome-gts9wifi@tabs9linux
 ```
 
-Both switches are on that page. If a switch snaps back, the write was rejected — the rootfs on the tablet
+All three switches are on that page. If a switch snaps back, the write was rejected — the rootfs on the tablet
 may predate the control.
 
 ## From a terminal

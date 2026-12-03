@@ -12,8 +12,9 @@ bootable rescue card — **never boot with both inserted**.
 - **`userdata`** (~105 GB) carries the Fedora root as a single ext4.
 
 > **This destroys Android's data** — the stock f2fs is reformatted. Android
-> stays restorable later via TWRP *Format Data* or an Odin firmware flash. The
-> boot-chain partitions and recovery are never touched by anything here.
+> stays restorable later via TWRP *Format Data* or an Odin firmware flash. The install script touches only `userdata`; the TWRP zip
+> then replaces `boot`, `init_boot`, `vendor_boot` and `dtbo` (and `vbmeta` where
+> the recovery can write it). Recovery is never touched.
 
 ## Prerequisites
 
@@ -21,15 +22,14 @@ bootable rescue card — **never boot with both inserted**.
    Unlocking the bootloader and flashing TWRP is outside this guide.
 2. **A Linux PC with `adb`**, connected by USB, with this repo cloned.
 3. **The firmware payload** — only needed when building the rootfs yourself;
-   the released rootfs and the firmware asset on the kernel release already
-   contain everything. The blobs are extracted from the tablet's own stock
+   the released rootfs already contains everything. The blobs are extracted from the tablet's own stock
    partitions (`apnhlos`, `dsp`, `persist`); without them Wi-Fi, Bluetooth,
    audio and the ADSP stay dead.
 
 ## 1. Get or build the rootfs
 
 **Easiest:** download the turnkey rootfs tarball from
-[Releases](https://github.com/nacht20-de/gts9wifi-fedora/releases)
+[Releases](https://github.com/troikoss/gts9wifi-fedora/releases)
 (`rootfs-f44-gnome-…`, ~1.8 GB). It already contains GNOME, the device stack,
 all firmware and the kernel modules matching the boot bundle — continue with
 step 2.
@@ -67,8 +67,9 @@ three). It never touches any other partition and never reboots the tablet.
 ## 3. Get the boot bundle
 
 Download the **TWRP flash zip** from
-[Releases](https://github.com/nacht20-de/gts9wifi-fedora/releases) (for example
-`gts9wifi-fedora-7.2.0-gts9wifi.zip`). It contains the five boot-chain
+[Releases](https://github.com/troikoss/gts9wifi-fedora/releases) (for example
+`gts9wifi-fedora-7.2.0-gts9wifi.zip`), from the kernel release that matches the
+rootfs — see [Getting the images](README.md#getting-the-images). It contains the five boot-chain
 images at exact partition sizes plus the installer; its `SHA256SUMS` file
 lists each image.
 
@@ -97,7 +98,6 @@ The root filesystem is created at full partition size — nothing to grow. A USB
 debug network appears as `usb0`:
 
 ```sh
-read -s -p "tablet password: " PW; echo
 ssh -o "StrictHostKeyChecking=accept-new" fedora@172.16.42.1
 ```
 
@@ -107,23 +107,27 @@ Workstation GNOME desktop; the clock syncs automatically once Wi-Fi connects.
 
 ## 6. Updating the kernel / boot bundle
 
-Grab the newer release zip and reflash it from TWRP — then **install the
-matching kernel RPM on the tablet**:
+Download the kernel RPM to the tablet **before** flashing, because Wi-Fi is dead
+until it is installed:
 
 ```sh
 curl -LO <release>/linux-gts9wifi-<ver>.aarch64.rpm
+```
+
+Reflash the zip of the same release from TWRP, boot, and install the RPM:
+
+```sh
 sudo rpm -Uvh linux-gts9wifi-<ver>.aarch64.rpm
 ```
 
-Take the bundle and the RPM from the same release: the kernel's version magic
+The kernel's version magic
 has to match the modules on the rootfs or they will not load, and the first
 thing you notice is Wi-Fi and Bluetooth being dead.
 
 ## Rollback
 
 Keep the previous release zip — reflashing it from TWRP restores the previous
-boot chain in about two minutes. The installer never writes anything outside
-the four boot partitions, so the internal root survives every bundle reflash.
+boot chain in about two minutes. The installer never writes `userdata`, so the internal root survives every bundle reflash.
 
 If the internal root itself is broken, a microSD prepared by `mk-sd-card.sh`
 boots the same system by the shared root UUID (insert it *instead of*, never

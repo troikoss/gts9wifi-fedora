@@ -17,7 +17,9 @@ boot-image-v4 bundle, and a TWRP flash zip.
 
 > **Installing destroys Android's data** — the `userdata` partition is
 > reformatted. Android remains restorable via TWRP *Format Data* or an Odin
-> firmware flash. The boot-chain partitions and recovery are never touched.
+> firmware flash. The install script touches only `userdata`; the TWRP zip
+> then replaces `boot`, `init_boot`, `vendor_boot` and `dtbo` (and `vbmeta` where
+> the recovery can write it). Recovery is never touched.
 
 ---
 
@@ -30,7 +32,8 @@ lives in `docs/`:
 |---|---|
 | [Known Issues](docs/Known-Issues.md) | the issue register referenced by commits and scripts |
 | [Hardware Notes](docs/Hardware-Notes.md) | per-subsystem debugging notes |
-| [Device Controls](docs/Device-Controls.md) | the double-tap-to-wake and fast-charging switches |
+| [Device Controls](docs/Device-Controls.md) | the double-tap-to-wake, fast-charging and power-button switches |
+| [Fingerprint Stack](docs/Fingerprint-Stack.md) | how the under-display reader works and what it needs |
 | [Port Kit](docs/PORT-KIT.md) | the extraction inventory behind the port (developer notes) |
 
 ---
@@ -44,7 +47,7 @@ probe, ambient-light sensing over D-Bus, password login.
 |---|---|
 | Display (2560×1600 AMOLED), touchscreen, double-tap-to-wake | S Pen tilt sensor |
 | Wi-Fi (5 GHz included), Bluetooth | Charging bypass on 25 W+ adapters — needs a desktop patch |
-| Speakers + DMIC capture, with speaker-protection DSP firmware | Under-display fingerprint — secure processor is up, blocked at the TEE |
+| Speakers + DMIC capture, with speaker-protection DSP firmware | Under-display fingerprint — enrols and verifies, but needs [parts built by hand](docs/Fingerprint-Stack.md) |
 | Battery/charging, Type-C PD, USB-C DisplayPort alt-mode | `/vendor` (Android `super`) is not mounted |
 | GPU (Adreno 740), sensors incl. auto-rotate, both cameras | No autofocus anywhere in the camera stack |
 | Hardware video decode (VP9 / H.264 / HEVC) | Only some applications can reach the VPU — see [Hardware Notes](docs/Hardware-Notes.md) |
@@ -54,16 +57,19 @@ probe, ambient-light sensing over D-Bus, password login.
 
 ## Getting the images
 
-[Releases](https://github.com/nacht20-de/gts9wifi-fedora/releases) carries
-everything needed. The `gts9wifi-fedora-*` full-set release has all of it in
-one place — kernel RPM, boot bundle, TWRP zip and rootfs tarball, verified to
-match. The pieces are also published separately:
+[Releases](https://github.com/troikoss/gts9wifi-fedora/releases) carries
+the pieces separately:
 
 - **`rootfs-f44-gnome-…`** — the turnkey rootfs tarball (~1.8 GB): GNOME
   Workstation plus gdm, the device stack, all device firmware, and kernel
   modules matching the boot bundle. Default login is `fedora` / `fedora`.
-- **`kernel-…-gts9wifi-…`** — the TWRP flash zip (boot bundle), the kernel RPM,
-  and the firmware payload asset.
+- **`kernel-…-gts9wifi-…`** — the TWRP flash zip (boot bundle) and the kernel
+  RPM.
+
+The rootfs and the zip must carry the same kernel: `rootfs-manifest.txt` names
+the `linux-gts9wifi` RPM a rootfs was built with. `rootfs-f44-gnome-5` carries
+7.2.0-rc3, so install it with `kernel-7.2.0-rc3-gts9wifi-4` and then
+[update](INSTALL.md#6-updating-the-kernel--boot-bundle).
 
 The full walk-through is in [INSTALL.md](INSTALL.md).
 
@@ -72,8 +78,9 @@ The full walk-through is in [INSTALL.md](INSTALL.md).
 ## Building from source
 
 Everything builds on native arm64 in GitHub Actions (`workflow_dispatch`):
-**Fedora rootfs**, **Kernel build** (RPM + initramfs + bundle + TWRP zip), and
-**Boot bundle** (fast path against a pinned released RPM). Locally, the rootfs
+**Fedora rootfs**, **Kernel build** (RPM + initramfs + bundle + TWRP zip),
+**Boot bundle** (fast path against a released RPM) and **Full set release**
+(republishes a matching kernel and rootfs release as one). Locally, the rootfs
 build needs an arm64 Fedora container:
 
 ```sh
@@ -94,15 +101,8 @@ or fetched from a pinned source with a verified checksum.
 
 ## Updating
 
-A new boot bundle must be paired with its matching kernel RPM on the rootfs:
-
-```sh
-sudo rpm -Uvh linux-gts9wifi-<ver>.aarch64.rpm
-```
-
-Take the bundle and the RPM from the same release. The kernel's version magic
-has to match the modules on the rootfs or they will not load — and the first
-thing you notice is Wi-Fi and Bluetooth being dead.
+A new boot bundle must be paired with the kernel RPM from the same release. The
+steps are in [INSTALL.md](INSTALL.md#6-updating-the-kernel--boot-bundle).
 
 ---
 
@@ -113,12 +113,12 @@ thing you notice is Wi-Fi and Bluetooth being dead.
 | `rootfs/` | `build-rootfs.sh` (Fedora aarch64 rootfs build), `overlay/` (device services, mounts, udev rules, ALSA UCM), `mk-internal-storage.sh` (internal-storage install), `mk-sd-card.sh` (rescue SD card), `fetch-local-assets.sh` (device firmware/modules/SSH key) |
 | `kernel/` | `prepare.sh` + `kernel.spec` (kernel RPM), the port patches, out-of-tree drivers, board DTS, config fragment |
 | `boot/` | `build-bundle.sh` (Android boot-image-v4 bundle), cmdline, bootconfig, dracut config, initramfs USB-net module |
-| `specs/` | RPM specs carrying the vendored patches (`hexagonrpcd`, `iio-sensor-proxy`, `libcamera-hi1337`) |
-| `tools/` | vendored AOSP `avbtool`/`mkbootimg`, TWRP zip packer and installer |
-| `docs/` | issue register, hardware notes, device controls, port kit |
+| `patches/` | patches for Fedora packages the fingerprint stack rebuilds by hand |
+| `specs/` | patches for userspace the port builds itself (`hexagonrpcd`, `iio-sensor-proxy`, `libcamera-hi1337`) |
+| `tools/` | vendored AOSP `avbtool`/`mkbootimg`, TWRP zip packer and installer, board-data editor, camera focus and fingerprint build helpers |
+| `docs/` | issue register, hardware notes, device controls, fingerprint stack, port kit |
 
-`kernel/files/spu/spss-irq/` and `specs/libcamera-hi1337/` carry their own
-READMEs.
+`specs/libcamera-hi1337/` carries its own README.
 
 ---
 
@@ -138,8 +138,7 @@ because Samsung's sensor registry and Wi-Fi calibration live there.
 
 ## Contributing
 
-Check [Known Issues](docs/Known-Issues.md)
-before opening an issue. Issue numbers in commits and scripts refer to the
+Check [Known Issues](docs/Known-Issues.md) first. Issue numbers in commits and scripts refer to the
 register in `docs/Known-Issues.md`, not to GitHub issue numbers.
 
 ---

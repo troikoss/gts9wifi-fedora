@@ -20,12 +20,13 @@ reused, and a retired number is simply absent rather than reassigned
 | 11 | libcamera had no sensor helper, so max gain | fixed — helper added, AGC runs |
 | 13 | Charging bypass on 25 W+ chargers | planned — needs a `gnome-control-center` patch |
 | 14 | Double tap to turn on the screen | fixed — with a GNOME extension UI |
-| 15 | Under-display fingerprint sensor (EgisTec EL721) | working — enrolled and verified through libfprint/fprintd; single-shot verify is ~20% |
+| 15 | Under-display fingerprint sensor (EgisTec EL721) | working — enrols, verifies and unlocks the lock screen; needs parts built by hand |
 | 16 | Hardware video decode (iris / VPU 3.0) | fixed — the VPU decodes; application support is partial |
 | 17 | Speaker volume capped (~−19 dB) | fixed — Cirrus speaker-protection DSP firmware now loads |
 | 18 | `/`, `/etc`, `/usr` owned by the image build user | fixed — this had silently disabled *every* `tmpfiles.d` entry |
 | 19 | Kernel log flooded by ADSP handover messages | fixed — the repeat is logged at debug level now |
 | 20 | Wi-Fi dead on the 7.2.1–7.2.6 stable kernels | open — pinned to 7.2.0 |
+| 21 | Desktop freezes for seconds at a time (GPU) | open — likely fix in 7.2.0-0.2, not yet tested on hardware |
 
 Also outstanding, not in the numbered register:
 
@@ -36,8 +37,8 @@ Also outstanding, not in the numbered register:
 - file capabilities are lost when the rootfs is packed (see below);
 - the VPU encoder node `/dev/video18` is untested;
 - early-boot timestamps read 1970 — the RTC has no valid time before NTP;
-- `gts9wifi-adsp-boot.service` ships disabled: starting the ADSP late can hang
-  or reset the SoC, and it needs root-causing;
+- starting the ADSP while the panel recovery runs can hang or reset the SoC;
+  `gts9wifi-adsp-boot.service` is ordered after it, and the cause is unknown;
 - the patched userspace is built from source at image build time rather than
   shipped from a Fedora repository — `hexagonrpcd` (two patches),
   `iio-sensor-proxy` with libssc, and `libssc`/`pd-mapper` (not in Fedora at
@@ -62,98 +63,40 @@ in *GNOME Settings → Power*.
 The hardware and stock support are confirmed: `battery,ovp_bypass_mode` plus two
 register writes, and the kernel already has a `Bypass` charge type. What is
 missing is purely userspace — **neither UPower 1.91.4 nor GNOME 50.4 exposes a
-bypass control**, so this needs a small patch to `specs/gnome-control-center`.
+bypass control**, so this needs a small `gnome-control-center` patch.
 The correct place for such a control is the standard `charge_types` sysfs API
 rather than a device-private knob.
 
-### 15 — Under-display fingerprint sensor (EgisTec EL721)
+### 20 — Wi-Fi dead on the 7.2.1–7.2.6 stable kernels
 
-The Linux half and the whole secure processor are up on the tablet:
+On every 7.2.1+ kernel the WCN6855 loses MHI power-up deterministically:
+the link trains and the chip identifies (`wcn6855 hw2.1`), then MHI dies
+waiting for the device (`did not load image over BHI, -5` / `did not enter
+READY state`, -110) — on cold boot, warm boot and PCI rescan alike, with
+Bluetooth on the same module unaffected.  Plain 7.2.0 boots Wi-Fi in under a
+second with the identical DTS, patches, config and firmware, so the port
+bases on 7.2.0 (`kernel-7.2.0-gts9wifi-1`) until the culprit is named.
+Ruled out on hardware: the posted-write flush fixes (reverted in a test
+kernel — no change), ASPM (disabled — failure persists), the pipe-mux
+unpark sentinel, the pwrseq/pwrctrl DT wiring.  The regression is isolated
+to the 7.2.1–7.2.6 stable deltas.
 
-- the ported EL721 driver, exposing `/dev/esfp0` with the 3.3 V rail published
-  and `gpio155` driven;
-- the K250A secure element (`snvm`) live as `/dev/k250a`;
-- the signed `dualfp` trustlet loading through `qcomtee`;
-- the SPSS/SPU stack (six ported modules) booting the SPU with its Android
-  userspace peers — `SP Apps were loaded successfully`, `SP Build v73.6`,
-  remoteproc `running`.
+### 21 — Desktop freezes for seconds at a time (GPU)
 
-The secure world is done: StrongBox keymaster is configured, the boot-only
-secure owner prints `SECURE_READY`, and the trustlet reaches a calibrated
-`Prepare`. Panel HBM and the module `cell_id` landed in the same round, so the
-sensor's illumination interface (`fod_mode`, `fod_circle`, `fod_brightness`,
-`fod_ready`) exists.
+The whole desktop stops for a second or more with memory to spare, and the
+kernel log shows GMU errors: `HFI_H2F_MSG_GX_BW_PERF_VOTE` timeouts, OOB
+timeouts and hangcheck recoveries. They come with the GPU's runtime
+suspend/resume. The main suspect is `a6xx_hfi_irq()`, which clears every pending
+GMU interrupt bit instead of only the fault bit, and so can eat the reply the
+driver is polling for. `kernel/patches/msm-a6xx-01` to `-05` fix that and four
+related suspend bugs.
 
-The capture path now works end to end. A finger enrolled through the real
-libfprint/fprintd stack on 2026-09-24 — all 17 of 17 `EL721_ENROLL_STAGES`
-accepted, coverage climbing to 100, template under
-`/var/lib/fprint/fedora/el721/gts9u-el721/` — and then verified
-(`verify-match`, `matched_slot=3`, score 284854528).
+On an older kernel, keeping the GPU powered avoids it until the next reboot, at
+some battery cost:
 
-Four things had to be fixed, and the earlier reading of the failure was wrong in
-two places:
-
-- **The latch is per session, not per boot.** The trustlet does latch on the
-  first frame it *rejects* (result 39 `BAD_QUALITY`), and while latched every
-  later reply carries status `0x88000000` and `coverage=0`. But a **new**
-  trustlet session starts clean, so no reboot is needed — a fresh fprintd action
-  recovers. Only the 45 s power-down and the in-session `EnrollFinal` failed to
-  clear it.
-- **The trigger is an ordinary contact, not a gesture.** Samsung reports a
-  fingerprint press as a low-power gesture frame, and the controller only runs
-  that scan with the display *off*: on a lit panel `fod_state` sat at sequence 0
-  for a whole 300 s action with a finger on the sensor. The port's touchscreen
-  driver now takes the press edge from the ordinary coordinate event and
-  consumes it, which also stops the press opening a desktop context menu over
-  the target.
-- **The white target must sit on the sensor.** The overlay's geometry is the
-  Ultra's; on this panel it drew the circle at x=2424, where a pressing finger
-  only ever reached coverage 35 — a partly covered sensor. Centred on x=2300 and
-  widened to 200 px, coverage climbs to 100.
-- **The capture needs time.** The reference settles 180 ms after the press edge,
-  a *light* settle rather than a finger settle, so the capture landed while the
-  fingertip was still arriving. At 700 ms — what the hand-built harness used —
-  the operator can press firmly and roll, which is what lifts coverage.
-
-The illumination is the panel's own white content plus HBM (`fod_mode`), drawn by
-the `gts9u-fingerprint-overlay` GNOME extension, which also owns the UI lease that
-gates HBM. The whole working arrangement — including the four adaptations to the
-vendored driver and overlay, which live in the gitignored
-`ubuntu-galaxy-tab-s9-ultra/` tree — is written up in
-`docs/Fingerprint-Stack.md`.
-
-A no-match is now retried instead of ending the action. The driver reports a
-retry, fprintd restarts the verify, and each attempt **rebuilds the secure
-session** — which is the part that matters, because the TA's matcher answers
-once per identity per session and then repeats that answer: measured, 21
-captures from a single press inside one session returned one identical reply and
-none matched, while the same finger matched across separate sessions. Verified:
-10 attempts in one action produced 9 retries, 9 session rebuilds and 9 fresh
-actions, and one run matched on attempt 8.
-
-Verification now works with a **still press** — no rolling — taking about 3–4
-presses. The sensor images a patch of the fingerprint per frame, so a rolled
-template and a still probe disagree; re-enrolling with still presses (shifting
-position and finger part between presses, coverage still reaching 100) makes the
-template agree with the probe, and a longer capture settle (1200 ms, up from
-700 ms) gives a still finger time to settle and flatten. Two consecutive
-still-press verifications matched in 3 and 4 attempts.
-
-`docs/Fingerprint-Stack.md` records the arrangement, including how to read the
-capture-step count as the quality signal the identify path otherwise lacks.
-
-**GNOME's unlock path is already present** — Settings enrolment, GDM via PAM
-and the lock screen via gnome-shell — and only needs libfprint to see a reader.
-
-Notes:
-
-- The modules load at boot through `modules-load.d/gts9wifi-fingerprint.conf`,
-  so `/dev/esfp0` and `/dev/k250a` exist on a plain boot. They need no
-  device-tree node — the live FDT has none. (Earlier builds loaded nothing and
-  needed a manual `modprobe` of each.)
-- Judge the trustlet read-only before porting anything, with a known-resident
-  control, and beware that the TA lookup needs **three** parameters, not the two
-  the reference documentation suggests.
+```
+echo on | sudo tee /sys/class/devfreq/3d00000.gpu/device/power/control
+```
 
 ### `/vendor` — the Android `super` partition is not mounted
 
@@ -172,10 +115,6 @@ or replicate the device-kit approach. Note that the usual
 "copy-firmware-once" tooling does not cover this device, precisely because
 `persist` needs a permanent read-write mount and `super`/`vendor` need live
 mapping.
-
-### SELinux runs permissive
-
-Not enforced.
 
 ### File capabilities are lost when packing the rootfs
 
@@ -207,18 +146,9 @@ tablet reaches 100 %.
 
 ### 2 — No palm rejection (S Pen)
 
-The S Pen digitizer and the touchscreen are fully independent input devices.
-The touchscreen controller already classifies palm contacts, but the driver
-reported every accepted touch type (normal/glove/palm/wet) as a plain finger,
-and nothing coordinated the pen's hover state with the touchscreen.
-
-The fix tracks pen proximity and exposes a "should suppress touch" query with a
-**250 ms silence timer**, so proximity clears even if the digitizer stops
-sending frames when the pen is lifted. The touchscreen calls it at the top of
-its handler; while the pen is in range it releases all finger slots and drops
-incoming touches. This has to be kernel-level: userspace arbitration can only
-reason about touches near the pen's last position, and gets permanently confused
-if the pen is not seen at all.
+The driver reported palms as fingers and nothing linked the pen to the
+touchscreen. Touch input is now suppressed in the kernel while the pen is in
+range — see [Hardware Notes](Hardware-Notes.md#s-pen-digitizer).
 
 ### 3 — Bluetooth lag under 2.4 GHz Wi-Fi
 
@@ -260,19 +190,16 @@ helper fixed it.
 
 ### 14 — Double tap to turn on the screen
 
-The driver arms the stock gesture (sponge mode, plus two register writes), keeps
-the rails on and enables the IRQ as a wake source, reports `KEY_WAKEUP`, and
-registers as a wake source. Verified: a suspend entry was ended by a tap after
-12.7 s of sleep, while the 150 s RTC fallback never fired.
+The touchscreen driver had no wake support; it now arms the stock gesture and
+registers as a wake source. How it works is in
+[Hardware Notes](Hardware-Notes.md#double-tap-to-wake), the switch in
+[Device Controls](Device-Controls.md).
 
-There is a UI: a GNOME Shell extension settings page toggles it through a
-device-control helper, the choice is saved under `/var/lib/gts9wifi/` and
-re-applied at boot, and a udev rule makes the touchscreen attribute
-group-writable so no privilege prompt is needed. There is deliberately no Quick
-Settings toggle.
+### 15 — Under-display fingerprint sensor (EgisTec EL721)
 
-An earlier "the screen stays dark after a gesture wake" report was **not** a
-double-tap defect — it was a broken resume path that restarted nothing.
+Enrols and verifies through the real libfprint/fprintd stack since 2026-09-24,
+and unlocks the GNOME lock screen. The arrangement, the measurements and the parts that have to be
+built by hand are in [Fingerprint Stack](Fingerprint-Stack.md).
 
 ### 16 — Hardware video decode (iris / VPU 3.0)
 
@@ -282,8 +209,7 @@ but the firmware load failed with `ENOENT` for `qcom/vpu/vpu30_4v.mbn`.
 CI firmware payload does not carry it either.
 
 The Samsung-signed blob is staged at build time with a pinned SHA-256 (fatal
-on mismatch) — `rootfs/stage-public-firmware.sh` in CI,
-`fetch-local-assets.sh` locally — so the decoder boots. **No kernel rebuild
+on mismatch) by `rootfs/stage-public-firmware.sh`, so the decoder boots. **No kernel rebuild
 and no reboot are needed** — the firmware loads on the first `open()` of
 `/dev/video17`.
 
@@ -293,7 +219,7 @@ disabled to 1.014 GHz; the same 1080p VP9 file costs 0.15 s of user CPU in
 hardware against 3.20 s in software.
 
 The remaining limitation is application support, not the decoder — see
-[Home](Hardware-Notes.md#hardware-video-decode).
+[Hardware Notes](Hardware-Notes.md#hardware-video-decode).
 
 ### 17 — Speaker volume capped
 
@@ -343,20 +269,6 @@ Note that `rpm -a --setugids --setperms` exits 255 with a handful of
 that do not exist in the built image. This is benign — rpm still restores
 everything it can — so the build treats a non-zero exit as a note rather than an
 error.
-
-### 20 — Wi-Fi dead on the 7.2.1–7.2.6 stable kernels
-
-On every 7.2.1+ kernel the WCN6855 loses MHI power-up deterministically:
-the link trains and the chip identifies (`wcn6855 hw2.1`), then MHI dies
-waiting for the device (`did not load image over BHI, -5` / `did not enter
-READY state`, -110) — on cold boot, warm boot and PCI rescan alike, with
-Bluetooth on the same module unaffected.  Plain 7.2.0 boots Wi-Fi in under a
-second with the identical DTS, patches, config and firmware, so the port
-bases on 7.2.0 (`kernel-7.2.0-gts9wifi-1`) until the culprit is named.
-Ruled out on hardware: the posted-write flush fixes (reverted in a test
-kernel — no change), ASPM (disabled — failure persists), the pipe-mux
-unpark sentinel, the pwrseq/pwrctrl DT wiring.  The regression is isolated
-to the 7.2.1–7.2.6 stable deltas.
 
 ### 19 — Kernel log flooded by ADSP handover messages
 
