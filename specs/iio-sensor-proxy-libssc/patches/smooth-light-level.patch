@@ -1,0 +1,109 @@
+The SSC light sensor streams about three samples a second in whole lux.  In a
+dim room it keeps flipping between e.g. 2 and 3 lux, and every flip was sent
+to the desktop as a 50 % change, which made automatic brightness jittery.
+
+Average the samples over about a second and hold the reported level until the
+average moves by more than 20 % and 1.5 lux.
+
+Reporting only that first step would not be enough: gnome-settings-daemon runs
+its own low-pass filter, but only advances it when an update arrives, so the
+backlight would stop part way to the new level.  After a change, keep reporting
+the average for 8 seconds, then hold again.
+
+diff --git a/src/drv-ssc-light.c b/src/drv-ssc-light.c
+index 27c819f..bf5898b 100644
+--- a/src/drv-ssc-light.c
++++ b/src/drv-ssc-light.c
+@@ -18,11 +18,70 @@
+ #include <libssc-sensor.h>
+ #include <libssc-sensor-light.h>
+ 
++/* Time constant of the running average */
++#define LIGHT_AVERAGE_USEC	(1 * G_USEC_PER_SEC)
++/* The average must move this far from the held level to count as a change */
++#define LIGHT_THRESHOLD_RATIO	0.2
++#define LIGHT_THRESHOLD_LUX	1.5
++/* How long to keep reporting after a change, so that clients which smooth
++ * the level themselves on every update reach the final value */
++#define LIGHT_SETTLE_USEC	(8 * G_USEC_PER_SEC)
++
++typedef struct LightFilter {
++	gboolean primed;
++	gdouble average;
++	gdouble reference;	/* level the next change is measured against */
++	gdouble reported;
++	gint64 last_time;
++	gint64 settle_until;
++} LightFilter;
++
+ typedef struct DrvData {
+ 	SSCSensorLight *sensor;
+ 	gulong measurement_id;
++	LightFilter filter;
+ } DrvData;
+ 
++/*
++ * The sensor streams whole lux values, so in dim light its noise alone is a
++ * 50 % change.  Hold the level until the average really moves, then follow
++ * the average until it has settled again.
++ */
++static gdouble
++light_filter_update (LightFilter *filter, gdouble level, gint64 now)
++{
++	gint64 elapsed;
++
++	if (!filter->primed) {
++		filter->primed = TRUE;
++		filter->average = filter->reference = filter->reported = level;
++		filter->last_time = now;
++		filter->settle_until = now;
++		return level;
++	}
++
++	elapsed = now - filter->last_time;
++	filter->last_time = now;
++	filter->average += (level - filter->average) *
++		elapsed / (gdouble) (elapsed + LIGHT_AVERAGE_USEC);
++
++	if (ABS (filter->average - filter->reference) >
++	    MAX (filter->reference * LIGHT_THRESHOLD_RATIO, LIGHT_THRESHOLD_LUX)) {
++		filter->reference = filter->average;
++		filter->settle_until = now + LIGHT_SETTLE_USEC;
++	}
++
++	if (now < filter->settle_until) {
++		filter->reported = filter->average;
++	} else if (filter->settle_until != 0) {
++		/* Settled: measure the next change from where we stopped */
++		filter->reference = filter->reported;
++		filter->settle_until = 0;
++	}
++
++	return filter->reported;
++}
++
+ static gboolean
+ ssc_light_discover (GUdevDevice *device)
+ {
+@@ -48,9 +107,11 @@ static void
+ measurement_cb (SSCSensorLight *sensor, gfloat intensity, gpointer user_data)
+ {
+ 	SensorDevice *sensor_device = user_data;
++	DrvData *drv_data = (DrvData *) sensor_device->priv;
+ 	LightReadings readings;
+ 
+-	readings.level = intensity;
++	readings.level = light_filter_update (&drv_data->filter, intensity,
++					      g_get_monotonic_time ());
+ 	readings.uses_lux = TRUE;
+ 	sensor_device->callback_func (sensor_device, (gpointer) &readings, sensor_device->user_data);
+ }
+@@ -85,6 +146,8 @@ ssc_light_set_polling (SensorDevice *sensor_device, gboolean state)
+ 	if (state) {
+ 		if (drv_data->measurement_id)
+ 			return;
++		/* The level may be long out of date, start afresh */
++		drv_data->filter.primed = FALSE;
+ 		/* Start listening for measurements */
+ 		drv_data->measurement_id = g_signal_connect (drv_data->sensor,
+ 					                     "measurement",

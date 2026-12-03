@@ -182,7 +182,7 @@ chroot "$rootfs" rpm -e --nodeps iio-sensor-proxy || true
 
 echo ">>> Building iio-sensor-proxy 3.9 with libssc support"
 # Fedora's own build may not link libssc; build it exactly like the pmOS port
-# (libssc + notify-slow-sensor-discovery + start-polling-claimed-while-starting).
+# (libssc), plus every patch in specs/iio-sensor-proxy-libssc/patches.
 ispdir="$(mktemp -d)"
 curl -sfL "https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/3.9/iio-sensor-proxy-3.9.tar.gz" \
     | tar xz -C "$ispdir" --strip-components=1

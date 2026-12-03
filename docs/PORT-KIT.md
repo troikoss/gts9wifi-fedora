@@ -95,7 +95,8 @@ TCPM roles, PCIe0 pipe mux, sec-log console, split-GPU-KMS). DTS:
   `support-samsung-sensor-registry-writes.patch` (+ Alpine's systemd-services patch).
   Fedora's `hexagonrpc` package does **not** carry these → build in COPR. Enabled units:
   `hexagonrpcd-sdsp`, `hexagonrpcd-adsp-rootpd`, `hexagonrpcd-adsp-sensorspd`.
-- **iio-sensor-proxy 3.9** built **with libssc** + `notify-slow-sensor-discovery.patch`
+- **iio-sensor-proxy 3.9** built **with libssc** + `notify-slow-sensor-discovery.patch`,
+  `start-polling-claimed-while-starting.patch` and `smooth-light-level.patch`
   (verify Fedora's build has libssc; else COPR).
 - **pd-mapper** (in Fedora), qrtr/tqftpserv infra (Fedora), rmtfs not used here
   (rootfs on SD, not modem storage).
